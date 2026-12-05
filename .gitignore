@@ -9,3 +9,4 @@ __pycache__/
 .venv/
 venv/
 backups
+src/immich_data_analytics.egg-info
