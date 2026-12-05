@@ -127,3 +127,93 @@ def test_enrich_weather_batches_month_and_detects_golden_hour(monkeypatch, tmp_p
     assert obs_noon["precipitation_mm"] == 2.35
 
     assert a_today["weather_key"] is None
+
+
+def test_ungeotagged_inherits_nearest_weather_within_two_hours(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(weather, "WEATHER_CACHE_PATH", tmp_path / "weather.json")
+    monkeypatch.setattr(weather.httpx, "Client", lambda **kw: _FakeWeatherClient(calls))
+
+    # Two geotagged anchors on 2024-06-15: 10:15 UTC (Clear) and 16:40 UTC (Rain)
+    a_morning = {
+        "asset_id": uuid.uuid4(),
+        "latitude": 42.444,
+        "longitude": -76.501,
+        "captured_at": datetime(2024, 6, 15, 10, 15, tzinfo=timezone.utc),
+        "weather_key": None,
+    }
+    a_afternoon = {
+        "asset_id": uuid.uuid4(),
+        "latitude": 42.446,
+        "longitude": -76.499,
+        "captured_at": datetime(2024, 6, 15, 16, 40, tzinfo=timezone.utc),
+        "weather_key": None,
+    }
+
+    # 1. Dedicated cam 30m after morning anchor -> inherits morning weather_key
+    cam_after_morning = {
+        "asset_id": uuid.uuid4(),
+        "latitude": None,
+        "longitude": None,
+        "captured_at": datetime(2024, 6, 15, 10, 45, tzinfo=timezone.utc),
+        "weather_key": None,
+    }
+    # 2. Dedicated cam 40m before afternoon anchor (and 5h45m after morning) -> inherits afternoon
+    cam_before_afternoon = {
+        "asset_id": uuid.uuid4(),
+        "latitude": None,
+        "longitude": None,
+        "captured_at": datetime(2024, 6, 15, 16, 0, tzinfo=timezone.utc),
+        "weather_key": None,
+    }
+    # 3. Dedicated cam exactly 2h00m after afternoon anchor -> boundary inclusive, inherits afternoon
+    cam_at_boundary = {
+        "asset_id": uuid.uuid4(),
+        "latitude": None,
+        "longitude": None,
+        "captured_at": datetime(2024, 6, 15, 18, 40, tzinfo=timezone.utc),
+        "weather_key": None,
+    }
+    # 4. Dedicated cam 2h01m after afternoon anchor -> outside ±2h window, stays None
+    cam_outside = {
+        "asset_id": uuid.uuid4(),
+        "latitude": None,
+        "longitude": None,
+        "captured_at": datetime(2024, 6, 15, 18, 41, tzinfo=timezone.utc),
+        "weather_key": None,
+    }
+
+    observations = weather.enrich_weather([
+        a_morning,
+        a_afternoon,
+        cam_after_morning,
+        cam_before_afternoon,
+        cam_at_boundary,
+        cam_outside,
+    ])
+
+    assert len(calls) == 1
+    assert len(observations) == 2
+    assert cam_after_morning["weather_key"] == a_morning["weather_key"]
+    assert cam_before_afternoon["weather_key"] == a_afternoon["weather_key"]
+    assert cam_at_boundary["weather_key"] == a_afternoon["weather_key"]
+    assert cam_outside["weather_key"] is None
+
+
+def test_enrich_weather_all_ungeotagged_returns_empty(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(weather, "WEATHER_CACHE_PATH", tmp_path / "weather.json")
+    monkeypatch.setattr(weather.httpx, "Client", lambda **kw: _FakeWeatherClient(calls))
+
+    cam_only = {
+        "asset_id": uuid.uuid4(),
+        "latitude": None,
+        "longitude": None,
+        "captured_at": datetime(2024, 6, 15, 12, 0, tzinfo=timezone.utc),
+        "weather_key": None,
+    }
+
+    observations = weather.enrich_weather([cam_only])
+    assert calls == []
+    assert observations == []
+    assert cam_only["weather_key"] is None

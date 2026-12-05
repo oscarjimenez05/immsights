@@ -200,5 +200,36 @@ def enrich_weather(assets: list[dict], on_progress=None) -> list[dict]:
                     }
                 asset["weather_key"] = w_key
 
+
+    weather_tagged_sorted = sorted(
+        (a for a in assets if a.get("weather_key") is not None),
+        key=lambda a: a["captured_at"],
+    )
+    if weather_tagged_sorted:
+        import bisect
+
+        tagged_times = [a["captured_at"] for a in weather_tagged_sorted]
+        max_delta = timedelta(hours=2)
+
+        for asset in assets:
+            if asset.get("weather_key") is not None:
+                continue
+
+            ts = asset["captured_at"]
+            idx = bisect.bisect_left(tagged_times, ts)
+            candidates = []
+            if idx > 0:
+                candidates.append(weather_tagged_sorted[idx - 1])
+            if idx < len(weather_tagged_sorted):
+                candidates.append(weather_tagged_sorted[idx])
+
+            nearest = min(
+                candidates,
+                key=lambda c: abs((c["captured_at"] - ts).total_seconds()),
+                default=None,
+            )
+            if nearest and abs(nearest["captured_at"] - ts) <= max_delta:
+                asset["weather_key"] = nearest["weather_key"]
+
     _save_cache(cache)
     return list(observations_by_key.values())
